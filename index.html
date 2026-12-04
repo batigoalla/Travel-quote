@@ -147,6 +147,7 @@ input:focus-visible{outline:2px solid var(--accent); outline-offset:1px; border-
 .total .v{font-family:var(--f-num); font-weight:600; font-size:clamp(28px,7.5vw,36px); line-height:1; color:var(--accent); font-variant-numeric:tabular-nums}
 .src{align-self:flex-start; font-size:12px; padding:3px 10px; border-radius:999px; background:var(--accent-soft); color:var(--accent); font-weight:500}
 .src.est{background:var(--warn-soft); color:var(--warn)}
+.copy-box{display:flex; flex-direction:column; gap:8px}
 .copy{appearance:none; border:0; border-radius:12px; min-height:48px; background:var(--accent); color:var(--accent-ink); font:inherit; font-weight:700; font-size:16px; cursor:pointer}
 .copy:disabled{opacity:.4; cursor:not-allowed}
 .copy:focus-visible{outline:2px solid var(--ink); outline-offset:2px}
@@ -312,8 +313,19 @@ body{margin:0}
         <div class="t-total">
           <div class="total"><span class="k">應繳總額</span><span class="v" id="qTotal">—</span></div>
           <span class="src" id="qSrc"></span>
-          <button type="button" class="copy" id="copyBtn">複製報價文字（WhatsApp）</button>
-          <textarea class="fallback" id="fallback" readonly hidden aria-label="報價文字"></textarea>
+          <div class="copy-box">
+            <div class="lab-row">
+              <span class="lab" id="lab-qlang">報價文字</span>
+              <div class="seg seg-sm" role="radiogroup" aria-labelledby="lab-qlang">
+                <input type="radio" name="qlang" id="qlang-zh" value="zh" checked>
+                <label for="qlang-zh">中文</label>
+                <input type="radio" name="qlang" id="qlang-en" value="en">
+                <label for="qlang-en">English</label>
+              </div>
+            </div>
+            <button type="button" class="copy" id="copyBtn">複製報價文字（WhatsApp）</button>
+            <textarea class="fallback" id="fallback" readonly hidden aria-label="報價文字"></textarea>
+          </div>
         </div>
       </div>
       <div class="err" id="qErr" hidden></div>
@@ -369,12 +381,16 @@ body{margin:0}
   const ANNUAL = [2130, 4260, 4260, 4260];
   const PLAN = {single:'單次旅程保障', annual:'全年保障', oneway:'單段旅程保障'};
   const REGION = {asia:'亞洲及指定島嶼', world:'全球'};
+  // English names follow Prudential's PRUChoice Travel wording for the same plans and areas.
+  const PLAN_EN = {single:'Single Trip Cover', annual:'Annual Cover', oneway:'One-way Cover'};
+  const REGION_EN = {asia:'Asia & Specific Islands', world:'Worldwide'};
   const MAX = 6;
 
   const counts = {kidsU:0, kidsO:0, others:0};
   const manualRates = {};
   let manualKey = '';
   let quoteText = '';
+  let quoteByLang = {zh:'', en:''};
 
   // ---------- helpers ----------
   const z = n => String(n).padStart(2,'0');
@@ -408,6 +424,7 @@ body{margin:0}
     if (v !== null && v !== '') $('#'+px+'disc').value = v;
   });
   if (store.get('tq-stack') === 'flat') $('#stack-flat').checked = true;
+  if (store.get('tq-qlang') === 'en') $('#qlang-en').checked = true;
 
   // ---------- travellers ----------
   function travellers(){
@@ -423,6 +440,16 @@ body{margin:0}
     if (t.kidsO) a.push('子女（18歲或以上）'+t.kidsO+'位');
     if (t.others) a.push('其他'+t.others+'位');
     return a.join('、');
+  }
+  function peopleTextEn(t){
+    const a = [];
+    const n = (num, one, many) => num + ' ' + (num === 1 ? one : many);
+    if (t.self) a.push('Yourself');
+    if (t.spouse) a.push('Spouse');
+    if (t.kidsU) a.push(n(t.kidsU, 'child', 'children') + ' (aged 17 or below)');
+    if (t.kidsO) a.push(n(t.kidsO, 'child', 'children') + ' (aged 18 or above)');
+    if (t.others) a.push(n(t.others, 'other traveller', 'other travellers'));
+    return a.join(', ');
   }
   function syncPeopleUI(){
     const t = travellers();
@@ -463,6 +490,18 @@ body{margin:0}
     if (Number.isInteger(k)) return (k % 10 === 0 ? k/10 : k) + '折，減' + p + '%';
     return '減' + p + '%';
   }
+  function discLabelEn(p){
+    if (!(p > 0)) return '';
+    const k = 100 - p;
+    const off = p + '% off';
+    // Integer fold rates in the Chinese label (9折，減10%) say both the payable share and the reduction.
+    if (Number.isInteger(k)) return off + ', pay ' + k + '%';
+    return off;
+  }
+  function payPct(k){
+    const r = Math.round(k * 10) / 10;
+    return (Number.isInteger(r) ? String(r) : r.toFixed(1)) + '%';
+  }
 
   // ---------- main ----------
   function compute(){
@@ -481,7 +520,7 @@ body{margin:0}
     $('#qPlan').textContent = PLAN[plan] + (annual ? '' : '・' + REGION[region]);
     $('#qPeople').textContent = t.total ? t.total + '人：' + peopleText(t) : '—';
 
-    let cols = null, src = '', period = '—', periodShort = '', needManual = false, manualWhy = '';
+    let cols = null, src = '', period = '—', periodEn = '—', periodShort = '', needManual = false, manualWhy = '';
     let err = '';
     $('#spanSingle').textContent = ''; $('#spanAnnual').textContent = ''; $('#spanOneway').textContent = '';
 
@@ -495,6 +534,7 @@ body{margin:0}
         else {
           $('#spanSingle').textContent = '共 ' + days + ' 日';
           period = dmy(a) + ' 至 ' + dmy(b) + '（' + days + '日）';
+          periodEn = dmy(a) + ' to ' + dmy(b) + ' (' + days + (days === 1 ? ' day' : ' days') + ')';
           const row = TABLE[region][days];
           if (row){ cols = row; src = '完整保費表'; }
           else {
@@ -512,6 +552,7 @@ body{margin:0}
         const e = addYearMinus1(s);
         $('#spanAnnual').textContent = '保障至 ' + dmy(e);
         period = dmy(s) + ' 至 ' + dmy(e) + '（全年）';
+        periodEn = dmy(s) + ' to ' + dmy(e) + ' (full year)';
         cols = ANNUAL; src = '完整保費表（全年）';
       }
     } else {
@@ -522,6 +563,7 @@ body{margin:0}
         const end = addDays(b,7);
         $('#spanOneway').textContent = '保障至抵達後第7日（' + dmy(end) + '）';
         period = dmy(a) + ' 離港，' + dmy(b) + ' 抵達，保障至 ' + dmy(end);
+        periodEn = 'Depart ' + dmy(a) + ', arrive ' + dmy(b) + ', cover until ' + dmy(end);
         needManual = true;
         manualKey = 'oneway-' + region + '-' + a + '-' + b;
         manualWhy = '保費表冇列出單段旅程保費。請喺保誠網站揀「自己」計一次（未連徵費），輸入後其他旅客會自動按比例計。';
@@ -568,10 +610,11 @@ body{margin:0}
     const netC = origC - discC;
     const levyC = Math.floor((origC + 500) / 1000);   // 0.1% of original, rounded half-up to cents
     const totalC = netC + levyC;
-    let effLab = '';
+    let effLab = '', effLabEn = '';
     if (cC && aC && origC){
       const k = Math.round(netC / origC * 1000) / 10;
       effLab = '相當於' + (k % 10 === 0 ? k / 10 : k) + '折';
+      effLabEn = 'equivalent to paying ' + payPct(k) + ' of the original premium';
     }
     const aNote = showStack && seq ? '按公司折扣後 ' + hk(origC - cC) + ' 計' : '';
 
@@ -618,14 +661,32 @@ body{margin:0}
     out.push('應繳總額：' + hk(totalC));
     out.push('');
     out.push('*實際保費以保誠正式報價為準');
-    quoteText = out.join('\n');
-    if (!$('#fallback').hidden) $('#fallback').value = quoteText;
+    quoteByLang.zh = out.join('\n');
+
+    const en = [];
+    en.push('Prudential PRUChoice Travel premium quotation');
+    en.push('Plan: ' + PLAN_EN[plan] + (annual ? '' : ' (' + REGION_EN[region] + ')'));
+    en.push('Dates: ' + periodEn);
+    en.push('Travellers: ' + peopleTextEn(t) + ', ' + (t.total === 1 ? '1 person' : t.total + ' people') + ' in total');
+    en.push('');
+    en.push('Original premium: ' + hk(origC));
+    if (cC) en.push('Company discount' + (cD.lab ? ' (' + discLabelEn(cD.v) + ')' : '') + ': -' + hk(cC));
+    if (aC) en.push('Advisor discount' + (aD.lab ? ' (' + discLabelEn(aD.v) + ')' : '') + ': -' + hk(aC));
+    if (cC && aC) en.push('Combined discount (' + effLabEn + '): -' + hk(discC));
+    if (discC) en.push('Premium after discount: ' + hk(netC));
+    en.push('Premium levy (0.1%, calculated on the original premium): ' + hk(levyC));
+    en.push('Total payable: ' + hk(totalC));
+    en.push('');
+    en.push('*The actual premium is subject to Prudential\'s official quotation.');
+    quoteByLang.en = en.join('\n');
+    applyQuoteLang();
   }
 
   function showError(msg){
     $('#qOk').hidden = true; $('#qErr').hidden = false;
     $('#qErr').textContent = msg;
     $('#barTotal').textContent = '—';
+    quoteByLang = {zh:'', en:''};
     quoteText = '';
   }
 
@@ -670,6 +731,26 @@ body{margin:0}
     compute();
   }));
   document.querySelectorAll('input[name="stack"]').forEach(r => r.addEventListener('change', () => { store.set('tq-stack', radio('stack')); compute(); }));
+  document.querySelectorAll('input[name="qlang"]').forEach(r => r.addEventListener('change', () => {
+    store.set('tq-qlang', radio('qlang'));
+    applyQuoteLang();
+  }));
+
+  function fitFallback(){
+    const fb = $('#fallback');
+    if (fb.hidden) return;
+    fb.style.height = 'auto';
+    const border = fb.offsetHeight - fb.clientHeight;
+    fb.style.height = (fb.scrollHeight + border) + 'px';
+  }
+  function applyQuoteLang(){
+    const lang = radio('qlang');
+    quoteText = quoteByLang[lang] || '';
+    $('#copyBtn').textContent = lang === 'en' ? 'Copy English quote (WhatsApp)' : '複製報價文字（WhatsApp）';
+    const fb = $('#fallback');
+    fb.setAttribute('aria-label', lang === 'en' ? 'Quote text' : '報價文字');
+    if (!fb.hidden){ fb.value = quoteText; fitFallback(); }
+  }
 
   let toastTimer;
   function toast(msg){
@@ -681,12 +762,16 @@ body{margin:0}
   $('#copyBtn').addEventListener('click', () => {
     if (!quoteText) return;
     const fb = $('#fallback');
+    const lang = radio('qlang');
     const showFallback = () => {
-      fb.value = quoteText; fb.hidden = false; fb.focus(); fb.select();
-      toast('請長按上面文字複製');
+      fb.value = quoteText; fb.hidden = false; fitFallback(); fb.focus(); fb.select();
+      toast(lang === 'en' ? '請長按上面英文文字複製' : '請長按上面文字複製');
     };
     try {
-      navigator.clipboard.writeText(quoteText).then(() => toast('已複製報價'), showFallback);
+      navigator.clipboard.writeText(quoteText).then(
+        () => toast(lang === 'en' ? '已複製英文報價' : '已複製報價'),
+        showFallback
+      );
     } catch(e){ showFallback(); }
   });
 
